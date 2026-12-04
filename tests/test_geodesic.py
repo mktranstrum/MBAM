@@ -110,6 +110,137 @@ def test_parameterspacenorm():
     assert not np.allclose(geo_exp2_speed, geo_exp2_speed_mean)
 
 
+def test_invSVD_acceleration():
+    """Test that invSVD=True computes -V S^{-1} U^T Avv (dividing by singular
+    values before rotating back into parameter coordinates) and matches the
+    normal-equations and least-squares solutions.
+    """
+    J = np.array([[1.0, 2.0], [3.0, 7.0], [2.0, 4.0]])
+    Avv_vec = np.array([1.0, 3.0, 5.0])
+    x0 = np.array([0.0, 0.0])
+    v0 = np.array([1.0, 0.0])
+    xvtau = np.concatenate((x0, v0, [0.0]))
+
+    geo_svd = Geodesic(
+        lambda x: J @ x,
+        lambda x: J,
+        lambda x, v: Avv_vec,
+        x0,
+        v0,
+        parameterspacenorm=False,
+        invSVD=True,
+    )
+    geo_solve = Geodesic(
+        lambda x: J @ x,
+        lambda x: J,
+        lambda x, v: Avv_vec,
+        x0,
+        v0,
+        parameterspacenorm=False,
+        invSVD=False,
+    )
+
+    a_svd = geo_svd.geodesic_rhs(0.0, xvtau)[2:4]
+    a_solve = geo_solve.geodesic_rhs(0.0, xvtau)[2:4]
+    a_lstsq = -np.linalg.lstsq(J, Avv_vec, rcond=None)[0]
+
+    assert np.allclose(a_svd, [-9.4, 3.6])
+    assert np.allclose(a_svd, a_solve)
+    assert np.allclose(a_svd, a_lstsq)
+
+
+def test_invSVD_regularization():
+    """Test that invSVD=True respects lam and dtd regularization consistently
+    with the normal-equations (invSVD=False) branch.
+    """
+    J = np.array([[1.0, 2.0], [3.0, 7.0], [2.0, 4.0]])
+    Avv_vec = np.array([1.0, 3.0, 5.0])
+    x0 = np.array([0.0, 0.0])
+    v0 = np.array([1.0, 0.0])
+    xvtau = np.concatenate((x0, v0, [0.0]))
+
+    # Default dtd (identity) with non-zero lam
+    geo_svd_eye = Geodesic(
+        lambda x: J @ x,
+        lambda x: J,
+        lambda x, v: Avv_vec,
+        x0,
+        v0,
+        lam=0.5,
+        parameterspacenorm=False,
+        invSVD=True,
+    )
+    geo_solve_eye = Geodesic(
+        lambda x: J @ x,
+        lambda x: J,
+        lambda x, v: Avv_vec,
+        x0,
+        v0,
+        lam=0.5,
+        parameterspacenorm=False,
+        invSVD=False,
+    )
+    a_svd_eye = geo_svd_eye.geodesic_rhs(0.0, xvtau)[2:4]
+    a_solve_eye = geo_solve_eye.geodesic_rhs(0.0, xvtau)[2:4]
+    assert np.allclose(a_svd_eye, a_solve_eye)
+
+    # Custom symmetric positive-definite dtd with non-zero lam
+    dtd = np.array([[2.0, 0.5], [0.5, 3.0]])
+    geo_svd_dtd = Geodesic(
+        lambda x: J @ x,
+        lambda x: J,
+        lambda x, v: Avv_vec,
+        x0,
+        v0,
+        lam=0.5,
+        dtd=dtd,
+        parameterspacenorm=False,
+        invSVD=True,
+    )
+    geo_solve_dtd = Geodesic(
+        lambda x: J @ x,
+        lambda x: J,
+        lambda x, v: Avv_vec,
+        x0,
+        v0,
+        lam=0.5,
+        dtd=dtd,
+        parameterspacenorm=False,
+        invSVD=False,
+    )
+    a_svd_dtd = geo_svd_dtd.geodesic_rhs(0.0, xvtau)[2:4]
+    a_solve_dtd = geo_solve_dtd.geodesic_rhs(0.0, xvtau)[2:4]
+    assert np.allclose(a_svd_dtd, a_solve_dtd)
+
+
+def test_invSVD_geodesic_trajectory():
+    """Test that integrating the exponential model geodesic with invSVD=True
+    matches invSVD=False.
+    """
+    geo_solve = Geodesic(
+        mexp.f,
+        mexp.jac_an,
+        mexp.Avv_an,
+        mexp.xi,
+        mexp.vi,
+        parameterspacenorm=True,
+        invSVD=False,
+    )
+    geo_svd = Geodesic(
+        mexp.f,
+        mexp.jac_an,
+        mexp.Avv_an,
+        mexp.xi,
+        mexp.vi,
+        parameterspacenorm=True,
+        invSVD=True,
+    )
+    geo_solve.integrate(1.0)
+    geo_svd.integrate(1.0)
+    assert np.allclose(geo_svd.xs[-1], geo_solve.xs[-1], atol=1e-6, rtol=1e-6)
+    assert np.allclose(geo_svd.vs[-1], geo_solve.vs[-1], atol=1e-6, rtol=1e-6)
+
+
 if __name__ == "__main__":
     test_attributes()
     test_derivative_shape()
@@ -119,3 +250,6 @@ if __name__ == "__main__":
     test_rs()
     test_taus()
     test_parameterspacenorm()
+    test_invSVD_acceleration()
+    test_invSVD_regularization()
+    test_invSVD_geodesic_trajectory()
