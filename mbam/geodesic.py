@@ -128,12 +128,19 @@ class Geodesic(ode):
             return np.concatenate((v, 0, [0]))
         else:
             j = self.j(x)
-            g = j.T @ j + self.lam * self.dtd
             Avv = self.Avv(x, v)
             if self.invSVD:
-                u, s, vh = np.linalg.svd(j, 0)
-                a = -vh.T @ (u.T @ Avv) / s
+                # SVD of the model-graph Jacobian [j; sqrt(lam) D], where D^T D = dtd
+                jg, Ag = j, Avv
+                if self.lam != 0.0:
+                    w, q = np.linalg.eigh(self.dtd)
+                    D = np.sqrt(np.maximum(w, 0.0))[:, None] * q.T
+                    jg = np.vstack((j, np.sqrt(self.lam) * D))
+                    Ag = np.concatenate((Avv, np.zeros(self.N)))
+                u, s, vh = np.linalg.svd(jg, full_matrices=False)
+                a = -vh.T @ ((u.T @ Ag) / s)
             else:
+                g = j.T @ j + self.lam * self.dtd
                 a = -np.linalg.solve(g, j.T @ Avv)
             if self.parameterspacenorm:
                 a -= a @ v * v / (v2)
